@@ -6,9 +6,25 @@ straight into Premiere Pro, CapCut or TikTok.
 
 ## Start it
 
-You need **Python 3.10+** to build or run SnipRec, and **FFmpeg 8 or newer** (see below).
+However you start it, SnipRec needs **FFmpeg 8 or newer** (see below).
 
-**Option A: build the app and install it**
+**Option A: download the app (no Python needed)**
+
+Download `SnipRec-1.0.0-windows-x64.zip` from the
+[latest release](https://github.com/jcbtagudin/SnipRec/releases/latest) and unzip it into
+`%LOCALAPPDATA%\Programs`, so the app ends up in `%LOCALAPPDATA%\Programs\SnipRec` (where Claude
+looks for it). To update, close SnipRec and run the same command with the new zip:
+
+```powershell
+Expand-Archive "$HOME\Downloads\SnipRec-1.0.0-windows-x64.zip" "$env:LOCALAPPDATA\Programs" -Force
+```
+
+Then run `SnipRec.exe` in that folder. The app isn't code-signed, so Windows may say "Windows
+protected your PC": click **More info**, then **Run anyway**. Keep the folder together:
+`SnipRec.exe` (the app) and `sniprec-cli.exe` (the command line Claude uses) both need the
+`_internal` folder beside them.
+
+**Option B: build it from source (Python 3.10+)**
 
 ```powershell
 git clone https://github.com/jcbtagudin/SnipRec.git
@@ -17,13 +33,12 @@ python -m pip install pyinstaller -r requirements.txt
 python build_exe.py --install
 ```
 
-This installs SnipRec in `%LOCALAPPDATA%\Programs\SnipRec` and adds it to the Start menu (no admin
-rights needed). After that it runs without Python. The folder holds `SnipRec.exe` (the app) and
-`sniprec-cli.exe` (the command line Claude uses). Keep the folder together: both need the
-`_internal` folder beside them. To install again after changing the code, close SnipRec first.
-`python build_exe.py` without `--install` only builds, into `dist\SnipRec`.
+This installs SnipRec in `%LOCALAPPDATA%\Programs\SnipRec`, adds it to the Start menu and installs
+the Claude skill (no admin rights needed). After that it runs without Python. To install again
+after changing the code, close SnipRec first. `python build_exe.py` without `--install` only
+builds, into `dist\SnipRec`.
 
-**Option B: run it from Python**
+**Option C: run the source with Python 3.10+**
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -130,7 +145,12 @@ The gear opens the settings:
 Claude Code can record the screen while it works, for example *"record yourself applying auto
 zoom with PrimCut"* or *"record the signup flow in Chrome as a 9:16 clip"*. `python build_exe.py
 --install` also puts a Claude skill in `%USERPROFILE%\.claude\skills\sniprec`, so new Claude Code
-sessions know how.
+sessions know how. With the download, copy the skill there yourself:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.claude\skills\sniprec" | Out-Null
+Copy-Item "$env:LOCALAPPDATA\Programs\SnipRec\claude-skill\sniprec\SKILL.md" "$HOME\.claude\skills\sniprec\"
+```
 
 What happens:
 
