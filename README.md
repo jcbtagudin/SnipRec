@@ -1,0 +1,207 @@
+# SnipRec
+
+A Snipping-Tool-style screen recorder for Windows 10/11 that records at **30, 60, 120 or 144 fps**
+(Snipping Tool stops at 30). Pick an area, a window or a whole display, and get an MP4 that drops
+straight into Premiere Pro, CapCut or TikTok.
+
+## Start it
+
+You need **Python 3.10+** to build or run SnipRec, and **FFmpeg 8 or newer** (see below).
+
+**Option A: build the app and install it**
+
+```powershell
+git clone https://github.com/jcbtagudin/SnipRec.git
+cd SnipRec
+python -m pip install pyinstaller -r requirements.txt
+python build_exe.py --install
+```
+
+This installs SnipRec in `%LOCALAPPDATA%\Programs\SnipRec` and adds it to the Start menu (no admin
+rights needed). After that it runs without Python. The folder holds `SnipRec.exe` (the app) and
+`sniprec-cli.exe` (the command line Claude uses). Keep the folder together: both need the
+`_internal` folder beside them. To install again after changing the code, close SnipRec first.
+`python build_exe.py` without `--install` only builds, into `dist\SnipRec`.
+
+**Option B: run it from Python**
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+Then double-click `SnipRec.pyw`, or run `python -m sniprec`.
+
+**FFmpeg 8 or newer** must be installed. SnipRec uses its Windows Graphics Capture filter:
+
+```powershell
+winget install Gyan.FFmpeg
+```
+
+SnipRec finds FFmpeg automatically: in winget's folders, on PATH, or as `ffmpeg.exe` next to
+SnipRec. If yours is elsewhere, put its full path in `"ffmpeg_path"` in
+`%APPDATA%\SnipRec\settings.json`.
+
+## Record
+
+1. Click **New recording**, or press **Ctrl+Alt+R** anywhere. The shortcut works while SnipRec
+   is open, also minimized.
+2. The screen freezes, like Snipping Tool:
+   - **drag** to record an area
+   - **click** a window to record it
+   - **Enter** records the whole display
+   - **Esc** or right-click cancels
+3. A 3-2-1 countdown runs (you can turn it off). The app you're recording gets keyboard focus
+   back, so you can start typing or clicking right away.
+4. The recording bar above the area has **pause/resume**, **stop** and **discard** (click
+   discard twice). **Ctrl+Alt+R** stops and saves. During the countdown it cancels.
+   The bar, the frame around the area and the countdown never show up in the video.
+5. The video is saved as `Videos\SnipRec\Screen Recording <date> <time>.mp4`. The main window shows
+   it with **Play**, **Show in folder**, **Copy** (then paste the file into a folder, Discord, Slack…)
+   and **Delete** (moves it to the Recycle Bin).
+
+## Options
+
+On the main window:
+
+| Option | Choices |
+|---|---|
+| Frame rate | 30 · 60 · 120 · 144 fps |
+| Quality | High · Balanced · Small file |
+| Size | Native (pixel for pixel) · 1440p · 1080p · 720p (only scales *down*; portrait areas keep portrait) |
+| System audio | what you hear (YouTube, app sounds, calls) |
+| Microphone | your mic (choose which in settings) |
+| Mouse pointer | show or hide the cursor |
+| 3-2-1 countdown | on/off |
+
+The gear opens the settings:
+- save folder and start/stop shortcut
+- which microphone, and which video encoder
+- audio delay
+- **separate audio tracks**
+- copy the video to the clipboard after saving
+
+## The file
+
+- **H.264 MP4 with a constant frame rate**: every second has exactly 60 (or 120, 144…) frames, so
+  Premiere doesn't need to conform it.
+- **BT.709 colors** (standard HD/web), tagged in the file so Premiere and TikTok show the right colors.
+- **Audio:** AAC, 48 kHz stereo, 192 kbps. System audio and mic are mixed into one track.
+  - With *separate audio tracks* on, the file has three: track 1 is the mix, track 2 is system
+    audio, track 3 is the mic. Players use track 1.
+  - In Premiere, adjust the mic and system audio on their own with tracks 2 and 3, and mute
+    track 1 there so you don't hear everything twice.
+- **Video encoding** runs on the graphics card: NVIDIA (NVENC), AMD (AMF) or Intel (Quick Sync).
+  Without one, it uses x264 on the CPU.
+- **Pause/resume** creates one continuous file, with audio and picture in sync.
+
+## Good to know
+
+- **The frame rate can't be higher than the display's refresh rate.** On a 60 Hz screen, 120 fps
+  gives 60, and SnipRec tells you so.
+- **Big and fast at once is capped automatically.** Live capture and encoding top out around
+  500 million pixels per second (measured on an RTX 3090). 4K at 60 fps is right at that line.
+  Past it the video would stutter, so SnipRec keeps your frame rate and saves one size step
+  smaller, and tells you after saving:
+  - a whole 4K display at 120 fps → 1440p
+  - at 144 fps → 1080p
+
+  A smaller area keeps full resolution. If your PC is faster or slower, the limit is
+  `"max_pixel_rate_mpx"` in `%APPDATA%\SnipRec\settings.json`.
+- **Start-up takes a moment.** The first 0.5 s after FFmpeg starts are cut so the video starts
+  smooth, and 1.5 s for 4K or other heavy recordings while the GPU clocks up. The countdown
+  hides this. Resuming after a pause takes about 1 s, or 2 s for heavy recordings.
+- **Still screens are kept.** Windows only delivers frames when something on screen changes. So
+  while recording, SnipRec repaints one invisible pixel in the corner of that display. That pixel
+  is excluded from capture, so it never appears in your video.
+- **Pause and stop are frame-accurate.** The video ends at the moment you click, and no
+  frames before the click are lost.
+- **Audio delay** in settings is only for when voice and picture drift apart on your setup. It is
+  usually 0; positive values make the audio later.
+- **Black video:** DRM-protected video (Netflix and similar) records as black. That's a Windows
+  rule.
+- **Files:**
+  - settings: `%APPDATA%\SnipRec\settings.json`
+  - log, for troubleshooting: `%LOCALAPPDATA%\SnipRec\sniprec.log`
+  - temporary pieces, removed after saving: `%LOCALAPPDATA%\SnipRec\tmp`
+  - the running background recording and the last result: `%LOCALAPPDATA%\SnipRec\agent`
+
+## Let Claude record
+
+Claude Code can record the screen while it works, for example *"record yourself applying auto
+zoom with PrimCut"* or *"record the signup flow in Chrome as a 9:16 clip"*. `python build_exe.py
+--install` also puts a Claude skill in `%USERPROFILE%\.claude\skills\sniprec`, so new Claude Code
+sessions know how.
+
+What happens:
+
+1. Claude finds the window or display and checks a preview image of exactly what will be recorded.
+2. Claude starts a background recording. A thin red frame shows you the area (amber while paused).
+   It never appears in the video or in Claude's screenshots.
+3. Claude does the steps. The mouse pointer is recorded when Claude moves the real mouse.
+4. Claude stops the recording and gives you two files in `Videos\SnipRec`:
+   - `<name>.mp4`: the full take
+   - `<name> (tight).mp4`: the same take with the still moments cut out (the waiting while Claude
+     thinks), keeping a short moment before and after each change on screen
+5. If another window covered the recorded window, Claude tells you when, so you can redo that part.
+
+While Claude records, don't put other windows (also the Claude app) over the recorded area:
+an area recording shows whatever is in front. Claude's recordings have no sound unless you ask, run
+at 60 fps unless you ask for another rate, and stop by themselves after 10 minutes unless Claude
+sets a longer limit (for example when you do the demo and tell Claude when to stop).
+
+You can drive the same commands yourself:
+
+```powershell
+$sr = "$env:LOCALAPPDATA\Programs\SnipRec\sniprec-cli.exe"
+& $sr targets                                    # displays and windows (JSON)
+& $sr preview --window "Premiere Pro" --front    # PNG of what would be recorded, with a pixel grid
+& $sr start --window "Premiere Pro" --front --name "Auto zoom demo"
+& $sr pause
+& $sr resume
+& $sr stop --tighten
+& $sr tighten "C:\Users\me\Videos\SnipRec\Auto zoom demo.mp4"
+```
+
+Each one prints JSON and returns when it's done. `start` returns once the recording is live,
+`stop` once the file is saved. Run `sniprec-cli <command> --help` for every option.
+
+- **What to record:**
+  - `--window TEXT`: a window whose title contains TEXT, or a program name such as `chrome`
+  - `--hwnd N`, `--monitor N` or `--rect X,Y,W,H`
+  - `--crop X,Y,W,H`: narrow it down to a part (pixels from the target's top-left corner)
+  - `--aspect 9:16`: the largest centered area with that shape
+- **Video:** `--fps`, `--size`, `--quality`, `--system`, `--mic` and `--no-cursor`, the same choices as in the app.
+- **Tighten:**
+  - `--hold`: seconds kept after each change (default 0.8)
+  - `--lead`: seconds kept before each change (default 0.3)
+  - `--tail`: seconds kept after the last change (default 1.5)
+
+  Cuts follow the picture, so with sound on, sound during still moments is cut too.
+
+## Command line (more)
+
+```powershell
+python -m sniprec info
+python -m sniprec record --monitor 1 --fps 60 --seconds 10 --system --mic
+python -m sniprec record --window "Premiere" --fps 120 --size 1080p --seconds 5
+```
+
+`record` records for a fixed time and waits. From the installed app, use `sniprec-cli.exe` in
+place of `python -m sniprec`.
+
+## How it works
+
+| File | What it does |
+|---|---|
+| `sniprec/engine.py` | runs FFmpeg's `gfxcapture` (Windows Graphics Capture, GPU crop/scale) → BT.709 → hardware H.264; segments per pause; final mux with audio |
+| `sniprec/wasapi.py` | system audio (loopback) and mic capture through Windows' WASAPI, time-stamped against the video clock |
+| `sniprec/winapi.py` | displays, windows, hotkey, capture-excluded overlays, focus, clipboard, Recycle Bin |
+| `sniprec/ui.py` | the app window, area picker, countdown, recording bar and settings |
+| `sniprec/agent.py` | background recordings for Claude and scripts: targets, preview, start/pause/resume/stop over a named pipe, the frame around the area, covered-window check |
+| `sniprec/tighten.py` | finds where the picture changes and re-encodes a copy without the still moments |
+| `sniprec/settings.py` | settings file |
+| `claude-skill/sniprec/SKILL.md` | the Claude skill that `build_exe.py --install` installs |
+
+## License
+
+MIT. See [LICENSE](LICENSE).

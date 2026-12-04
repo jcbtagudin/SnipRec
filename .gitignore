@@ -1,0 +1,17 @@
+# Build output from build_exe.py
+build/
+dist/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Recordings, logs, editor and OS files
+*.mp4
+*.log
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
