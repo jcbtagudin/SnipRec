@@ -12,7 +12,9 @@ DEFAULTS = {
     "mic": False,
     "mic_device": "",
     "cursor": True,
-    "countdown": True,
+    "countdown_s": 3,  # seconds before recording starts: 0, 3, 5 or 10
+    "mode": "area",  # what the picker starts in: area, window or screen
+    "theme": "system",  # system, light or dark
     "hotkey": "ctrl+alt+r",
     "folder": "",
     "encoder": "auto",
@@ -33,11 +35,16 @@ def path() -> str:
 
 def load() -> dict:
     data = dict(DEFAULTS)
+    saved = {}
     try:
         with open(path(), encoding="utf-8") as f:
-            data.update(json.load(f))
+            saved = json.load(f)
+        data.update(saved)
     except (OSError, ValueError):
         pass
+    if "countdown_s" not in saved and "countdown" in saved:  # 1.0 had an on/off 3-2-1 countdown
+        data["countdown_s"] = 3 if saved["countdown"] else 0
+    data.pop("countdown", None)
     if not data.get("folder"):
         data["folder"] = os.path.join(winapi.videos_folder(), "SnipRec")
     return data

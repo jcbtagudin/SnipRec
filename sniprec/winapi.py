@@ -343,6 +343,39 @@ def style_window(hwnd: int, dark: bool = True, corners: int = 2):
     _DwmSetWindowAttribute(hwnd, 33, ctypes.byref(c), 4)
 
 
+comctl32 = ctypes.WinDLL("comctl32")
+SUBCLASSPROC = ctypes.WINFUNCTYPE(LONG_PTR, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM, ctypes.c_size_t, ctypes.c_size_t)
+_SetWindowSubclass = _proto(comctl32, "SetWindowSubclass", wt.BOOL, wt.HWND, SUBCLASSPROC, ctypes.c_size_t,
+                            ctypes.c_size_t)
+_RemoveWindowSubclass = _proto(comctl32, "RemoveWindowSubclass", wt.BOOL, wt.HWND, SUBCLASSPROC, ctypes.c_size_t)
+_DefSubclassProc = _proto(comctl32, "DefSubclassProc", LONG_PTR, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+_alt_menu_procs: dict[int, SUBCLASSPROC] = {}
+_retired_procs: list = []  # callbacks of destroyed windows: freeing one while it runs would crash
+
+
+def block_alt_menu(widget) -> bool:
+    """Keep a lone Alt tap or F10 from putting a Tk window into Windows' invisible menu mode, which
+    freezes Tk (timers, the shortcut, hover) and eats the next click. Alt+Space still opens the window
+    menu and Alt+F4 still closes it: only SC_KEYMENU without a mnemonic key is dropped."""
+    hwnd = tk_hwnd(widget)
+    if not hwnd or hwnd in _alt_menu_procs:
+        return bool(hwnd)
+
+    def proc(h, msg, wp, lp, uid, _ref):
+        if msg == 0x0112 and (wp & 0xFFF0) == 0xF100 and lp == 0:  # WM_SYSCOMMAND, SC_KEYMENU, no key
+            return 0
+        if msg == 0x0082 and h in _alt_menu_procs:  # WM_NCDESTROY
+            _RemoveWindowSubclass(h, _alt_menu_procs[h], uid)
+            _retired_procs.append(_alt_menu_procs.pop(h))
+        return _DefSubclassProc(h, msg, wp, lp)
+
+    cb = SUBCLASSPROC(proc)
+    if not _SetWindowSubclass(hwnd, cb, 1, 0):
+        return False
+    _alt_menu_procs[hwnd] = cb  # the callback must outlive the window
+    return True
+
+
 def focus_window_by_title(title: str, cls: str | None = None) -> bool:
     """Bring a *visible* window with exactly this title (and class) to the front. Hidden windows are
     left alone: showing a withdrawn Tk window behind Tk's back would confuse it."""
@@ -442,9 +475,44 @@ def parse_hotkey(text: str):
 
 
 def pretty_hotkey(text: str) -> str:
-    names = {"ctrl": "Ctrl", "control": "Ctrl", "alt": "Alt", "shift": "Shift", "win": "Win"}
+    names = {"ctrl": "Ctrl", "control": "Ctrl", "alt": "Alt", "shift": "Shift", "win": "Win",
+             "pageup": "PgUp", "pagedown": "PgDn", "printscreen": "PrtSc", "prtsc": "PrtSc", "scrolllock": "ScrLk"}
     parts = [p.strip() for p in text.split("+") if p.strip()]
     return "+".join(names.get(p.lower(), p.upper() if len(p) == 1 else p.capitalize()) for p in parts)
+
+
+_GetAsyncKeyState = _proto(user32, "GetAsyncKeyState", ctypes.c_short, ctypes.c_int)
+_MapVirtualKeyW = _proto(user32, "MapVirtualKeyW", wt.UINT, wt.UINT, wt.UINT)
+
+
+def modifiers_down() -> list[str]:
+    """The modifier keys held right now, in hotkey order."""
+    def down(vk):
+        return bool(_GetAsyncKeyState(vk) & 0x8000)
+    mods = [name for vk, name in ((0x11, "ctrl"), (0x12, "alt"), (0x10, "shift")) if down(vk)]
+    if down(0x5B) or down(0x5C):
+        mods.append("win")
+    return mods
+
+
+def vk_name(vk: int) -> str | None:
+    """A key's name as parse_hotkey() reads it, or None for modifiers and keys a shortcut can't use."""
+    if 0x41 <= vk <= 0x5A or 0x30 <= vk <= 0x39:
+        return chr(vk).lower()
+    if 0x70 <= vk <= 0x87:
+        return f"f{vk - 0x6F}"
+    named = {0x20: "space", 0x13: "pause", 0x91: "scrolllock", 0x2D: "insert", 0x24: "home", 0x23: "end",
+             0x21: "pageup", 0x22: "pagedown", 0x2C: "printscreen"}
+    if vk in named:
+        return named[vk]
+    if vk in (0x10, 0x11, 0x12, 0x5B, 0x5C) or 0xA0 <= vk <= 0xA5 or 0x60 <= vk <= 0x6F:
+        return None  # modifiers; the number pad (parse_hotkey maps digits to the top row)
+    ch = _MapVirtualKeyW(vk, 2)  # MAPVK_VK_TO_CHAR: the unshifted character (top bit set for dead keys)
+    if ch and not ch & 0x80000000:
+        c = chr(ch & 0xFFFF).lower()
+        if len(c) == 1 and c.isprintable() and not c.isspace() and c != "+":
+            return c
+    return None
 
 
 class GlobalHotkey(threading.Thread):
@@ -733,6 +801,13 @@ def set_border_color(hwnd: int, rgb: int | None):
     """Windows 11 window border colour (0xRRGGBB), or None for no border."""
     v = ctypes.c_uint(0xFFFFFFFE if rgb is None else ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF))
     _DwmSetWindowAttribute(hwnd, 34, ctypes.byref(v), 4)
+
+
+def set_caption_colors(hwnd: int, caption_rgb: int, text_rgb: int):
+    """Windows 11 title bar background and text colours (0xRRGGBB); ignored by older Windows."""
+    for attr, c in ((35, caption_rgb), (36, text_rgb)):  # DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR
+        v = ctypes.c_uint(((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF))
+        _DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), 4)
 
 
 class SHFILEOPSTRUCTW(ctypes.Structure):

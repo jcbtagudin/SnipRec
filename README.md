@@ -58,42 +58,45 @@ SnipRec. If yours is elsewhere, put its full path in `"ffmpeg_path"` in
 
 ## Record
 
-1. Click **New recording**, or press **Ctrl+Alt+R** anywhere. The shortcut works while SnipRec
-   is open, also minimized.
-2. The screen freezes, like Snipping Tool:
-   - **drag** to record an area
-   - **click** a window to record it
+1. Click **New**, or press **Ctrl+Alt+R** anywhere. The shortcut works while SnipRec is open,
+   also minimized.
+2. The screen freezes, like Snipping Tool. The bar at the top switches between **Area**,
+   **Window** and **Full screen** (or press **1**, **2**, **3**) and turns system audio, the
+   microphone and the mouse pointer on or off:
+   - **drag** to record an area, or **click** a window to record it
    - **Enter** records the whole display
    - **Esc** or right-click cancels
-3. A 3-2-1 countdown runs (you can turn it off). The app you're recording gets keyboard focus
-   back, so you can start typing or clicking right away.
+3. A countdown runs (3 seconds, or the delay you picked, or none). The app you're recording gets
+   keyboard focus back, so you can start typing or clicking right away.
 4. The recording bar above the area has **pause/resume**, **stop** and **discard** (click
    discard twice). **Ctrl+Alt+R** stops and saves. During the countdown it cancels.
    The bar, the frame around the area and the countdown never show up in the video.
-5. The video is saved as `Videos\SnipRec\Screen Recording <date> <time>.mp4`. The main window shows
-   it with **Play**, **Show in folder**, **Copy** (then paste the file into a folder, Discord, Slack…)
-   and **Delete** (moves it to the Recycle Bin).
+5. The video is saved as `Videos\SnipRec\Screen Recording <date> <time>.mp4`. It shows up first
+   under **Recent recordings**, marked **New**, with **Play**, **Show in folder** and **Copy**
+   (then paste the file into a folder, Discord, Slack…). Click any recording to play it.
+   Right-click it, or use its **⋯** button, to show it in its folder, copy it or move it to the
+   Recycle Bin.
 
 ## Options
 
-On the main window:
+The toolbar holds what you change most:
 
-| Option | Choices |
+| Button | Choices |
 |---|---|
-| Frame rate | 30 · 60 · 120 · 144 fps |
-| Quality | High · Balanced · Small file |
-| Size | Native (pixel for pixel) · 1440p · 1080p · 720p (only scales *down*; portrait areas keep portrait) |
-| System audio | what you hear (YouTube, app sounds, calls) |
-| Microphone | your mic (choose which in settings) |
-| Mouse pointer | show or hide the cursor |
-| 3-2-1 countdown | on/off |
+| Mode | Area · Window · Full screen |
+| Delay | No countdown · 3 · 5 · 10 seconds |
+| Video | frame rate 30 · 60 · 120 · 144 fps; quality High · Balanced · Small file; resolution Native (pixel for pixel) · 1440p · 1080p · 720p (only scales *down*; portrait areas keep portrait) |
+| The three icons on the right | system audio (what you hear: YouTube, app sounds, calls), microphone, mouse pointer: click to turn each on or off |
 
-The gear opens the settings:
-- save folder and start/stop shortcut
-- which microphone, and which video encoder
-- audio delay
-- **separate audio tracks**
-- copy the video to the clipboard after saving
+**⋯ → Settings** (or **Ctrl+,**) has the rest:
+- save folder, start/stop shortcut (click it and press the new keys), copy the video to the
+  clipboard after saving
+- video encoder
+- which microphone, **separate audio tracks**, audio delay
+- light, dark or system theme
+- all keyboard shortcuts, and which FFmpeg SnipRec uses
+
+On the main window, **Ctrl+N** starts a new recording and **Ctrl+O** opens the recordings folder.
 
 ## The file
 
@@ -216,7 +219,11 @@ place of `python -m sniprec`.
 | `sniprec/engine.py` | runs FFmpeg's `gfxcapture` (Windows Graphics Capture, GPU crop/scale) → BT.709 → hardware H.264; segments per pause; final mux with audio |
 | `sniprec/wasapi.py` | system audio (loopback) and mic capture through Windows' WASAPI, time-stamped against the video clock |
 | `sniprec/winapi.py` | displays, windows, hotkey, capture-excluded overlays, focus, clipboard, Recycle Bin |
-| `sniprec/ui.py` | the app window, area picker, countdown, recording bar and settings |
+| `sniprec/ui.py` | the app window (toolbar, recent recordings, messages) and each recording from start to save |
+| `sniprec/ui_overlays.py` | the area picker, countdown, recording bar and the frame around the area |
+| `sniprec/ui_gallery.py` | recent recordings: thumbnails, details and actions |
+| `sniprec/ui_settings.py` | the settings page |
+| `sniprec/uikit.py` | the look: light and dark colors, fonts, icons, buttons, menus, switches |
 | `sniprec/agent.py` | background recordings for Claude and scripts: targets, preview, start/pause/resume/stop over a named pipe, the frame around the area, covered-window check |
 | `sniprec/tighten.py` | finds where the picture changes and re-encodes a copy without the still moments |
 | `sniprec/settings.py` | settings file |
