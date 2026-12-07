@@ -5,6 +5,7 @@
     sniprec-cli start --window "Chrome" --front --name "Signup demo"
     sniprec-cli pause | resume | status | discard
     sniprec-cli stop --tighten                   save; --tighten also saves a copy without the still moments
+    sniprec-cli start --auto-zoom ...            stop then also saves a copy that zooms in where you click
 
 `start` launches a small background recorder process and returns once the recording is live (the
 warm-up is over). That process has no window: only a thin frame around the recorded area (red while
@@ -236,6 +237,41 @@ def add_video_args(p, fps_default: int = 60):
     g.add_argument("--no-cursor", action="store_true", help="hide the mouse pointer")
 
 
+def add_zoom_args(p, flag: bool = True):
+    g = p.add_argument_group("auto zoom")
+    if flag:
+        g.add_argument("--auto-zoom", action="store_true",
+                       help="also save a copy that zooms in where you click and follows the pointer")
+    g.add_argument("--zoom", type=float, default=None, metavar="X",
+                   help="how far that copy zooms in, 1.25 to 4 (default: SnipRec's setting, 2)")
+    g.add_argument("--no-follow", action="store_true", help="hold still while zoomed in instead of following the pointer")
+
+
+def zoom_options(args, st: dict) -> tuple[float, bool]:
+    amount = args.zoom if getattr(args, "zoom", None) else float(st.get("zoom_amount") or 2.0)
+    follow = not getattr(args, "no_follow", False) and bool(st.get("zoom_follow", True))
+    return min(4.0, max(1.25, amount)), follow
+
+
+def run_autozoom(path: str, cursor_file: str | None, amount: float, follow: bool, out: str | None = None) -> dict:
+    """Save the auto zoom copy of a recording (needs the pointer data saved with it)."""
+    from . import autozoom
+    st = settings.load()
+    ffmpeg, ffprobe = engine.find_ffmpeg(st.get("ffmpeg_path") or None)
+    if not ffmpeg:
+        return {"ok": False, "error": "FFmpeg was not found."}
+    cursor_file = cursor_file or autozoom.cursor_file_for(path)
+    if not cursor_file:
+        return {"ok": False, "error": "No pointer data for this recording: auto zoom needs a recording made "
+                                      "with --auto-zoom (or with Auto zoom on in the app)."}
+    try:
+        return autozoom.render(path, cursor_file, ffmpeg, ffprobe, amount=amount, follow=follow,
+                               quality=st.get("quality") or "High", out=out, store=st)
+    except Exception as e:
+        engine.log("auto zoom failed:\n" + traceback.format_exc())
+        return {"ok": False, "error": str(e)}
+
+
 # ------------------------------------------------------------------ the background recorder
 class _Recorder:
     """Runs in the background process: one recording, controlled over a named pipe."""
@@ -267,6 +303,8 @@ class _Recorder:
              "target": s.get("target"), "fps": s["fps"], "size": s["size"], "audio": audio,
              "folder": self.out_dir, "name": s.get("name") or None, "max_seconds": self.max_seconds,
              "pid": os.getpid(), "run_id": self.run_id}
+        if s.get("auto_zoom"):
+            d["auto_zoom"] = {"zoom": s.get("zoom"), "follow": s.get("follow")}
         if s.get("note"):
             d["note"] = s["note"]
         covered = self._covered_list()
@@ -328,7 +366,8 @@ class _Recorder:
                 mic_device=st.get("mic_device") or None, out_dir=self.out_dir,
                 separate_tracks=bool(s.get("separate_tracks")),
                 audio_offset_ms=int(st.get("audio_offset_ms", 0) or 0),
-                name=s.get("name") or "", name_prefix="Claude Recording")
+                name=s.get("name") or "", name_prefix="Claude Recording",
+                track_cursor=bool(s.get("auto_zoom")))
             from multiprocessing.connection import Listener
             self.listener = Listener(self.pipe, family="AF_PIPE", authkey=self.key)
         except Exception as e:
@@ -399,6 +438,8 @@ class _Recorder:
             elif kind in ("saved", "discarded", "error"):
                 if kind == "saved":
                     res = {"ok": True, **ev[1]}
+                    if self.spec.get("auto_zoom"):
+                        res["auto_zoom"] = {"zoom": self.spec.get("zoom"), "follow": self.spec.get("follow")}
                     if self.spec.get("note"):
                         res["note"] = self.spec["note"]
                     covered = self._covered_list(end=round(float(ev[1].get("duration") or 0), 1))
@@ -665,6 +706,9 @@ def cmd_start(args) -> int:
             "system_audio": args.system, "mic": args.mic, "separate_tracks": args.separate_tracks,
             "name": engine.safe_filename(args.name or ""), "out_dir": os.path.abspath(args.out_dir) if args.out_dir else "",
             "max_seconds": args.max_seconds, "frame": not args.no_frame, "note": _plain(note), "warnings": warnings}
+    if args.auto_zoom:
+        spec["auto_zoom"] = True
+        spec["zoom"], spec["follow"] = zoom_options(args, st)
     spec_path = os.path.join(agent_dir(), f"spec-{run_id}.json")
     _write_json(spec_path, spec)
     try:
@@ -722,6 +766,16 @@ def cmd_stop(args) -> int:
         res["already_stopped"] = True  # e.g. it stopped by itself at --max-seconds
     if res.get("ok") and res.get("path") and args.tighten:
         res["tight"] = run_tighten(res["path"], args)
+    az = res.get("auto_zoom")
+    if res.get("ok") and res.get("path") and isinstance(az, dict) and "zoomed" not in res:
+        res["zoomed"] = run_autozoom(res["path"], res.get("cursor_file"), az.get("zoom") or 2.0, az.get("follow", True))
+        for _ in range(30):  # remember it, so another `stop` reports this copy instead of making one more
+            last = _read_json(_last_path())
+            if last and last.get("path") == res["path"]:
+                last["zoomed"] = res["zoomed"]
+                _write_json(_last_path(), last)
+                break
+            time.sleep(0.1)
     return emit(res)
 
 

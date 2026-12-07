@@ -485,6 +485,11 @@ _GetAsyncKeyState = _proto(user32, "GetAsyncKeyState", ctypes.c_short, ctypes.c_
 _MapVirtualKeyW = _proto(user32, "MapVirtualKeyW", wt.UINT, wt.UINT, wt.UINT)
 
 
+def key_down(vk: int) -> bool:
+    """Whether a key or mouse button (virtual-key code; 1 = left button) is held right now."""
+    return bool(_GetAsyncKeyState(vk) & 0x8000)
+
+
 def modifiers_down() -> list[str]:
     """The modifier keys held right now, in hotkey order."""
     def down(vk):
@@ -942,6 +947,22 @@ def mutex_exists(name: str) -> bool:
         _CloseHandle(h)
         return True
     return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED: it exists, we just may not open it
+
+
+_ntdll = ctypes.WinDLL("ntdll")
+_NtSuspendProcess = _proto(_ntdll, "NtSuspendProcess", ctypes.c_long, wt.HANDLE)
+_NtResumeProcess = _proto(_ntdll, "NtResumeProcess", ctypes.c_long, wt.HANDLE)
+
+
+def suspend_process(pid: int, suspend: bool = True) -> bool:
+    """Pause every thread of a process, or (suspend=False) let it go on. True if that worked."""
+    h = _OpenProcess(0x0800, False, pid) if pid else None  # PROCESS_SUSPEND_RESUME
+    if not h:
+        return False
+    try:
+        return (_NtSuspendProcess if suspend else _NtResumeProcess)(h) >= 0  # NTSTATUS: >= 0 is success
+    finally:
+        _CloseHandle(h)
 
 
 def activate(hwnd: int) -> bool:

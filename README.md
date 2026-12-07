@@ -86,17 +86,55 @@ The toolbar holds what you change most:
 | Mode | Area · Window · Full screen |
 | Delay | No countdown · 3 · 5 · 10 seconds |
 | Video | frame rate 30 · 60 · 120 · 144 fps; quality High · Balanced · Small file; resolution Native (pixel for pixel) · 1440p · 1080p · 720p (only scales *down*; portrait areas keep portrait) |
-| The three icons on the right | system audio (what you hear: YouTube, app sounds, calls), microphone, mouse pointer: click to turn each on or off |
+| The four icons on the right | system audio (what you hear: YouTube, app sounds, calls), microphone, mouse pointer, [auto zoom](#auto-zoom): click to turn each on or off |
 
 **⋯ → Settings** (or **Ctrl+,**) has the rest:
 - save folder, start/stop shortcut (click it and press the new keys), copy the video to the
   clipboard after saving
 - video encoder
+- auto zoom: on or off, zoom level, follow the pointer
 - which microphone, **separate audio tracks**, audio delay
 - light, dark or system theme
 - all keyboard shortcuts, and which FFmpeg SnipRec uses
 
 On the main window, **Ctrl+N** starts a new recording and **Ctrl+O** opens the recordings folder.
+
+## Auto zoom
+
+Turn on **auto zoom** (the magnifier in the toolbar, or **⋯ → Settings → Auto zoom**) and every
+recording is saved twice:
+
+- `<name>.mp4`: the recording as it is
+- `<name> (auto zoom).mp4`: the same recording, zooming in where you click and following your
+  pointer while zoomed in
+
+How the zoomed copy moves:
+
+- It starts zooming in 0.3 s before each click and stays in until 2.5 s after it. A drag stays
+  zoomed in until you let go. Clicks less than 2.5 s apart share one zoom: the view glides from one
+  spot to the next instead of zooming out and in again.
+- Small pointer movements don't move the view. When the pointer heads out of the middle of the
+  view, the view glides after it. With **Follow the pointer** off, the view stays on the click.
+- Every move eases in and out on a spring, without bouncing. The view stops at the edges of the
+  video, and what you click always stays in the picture.
+- Only clicks inside the recorded area count. Clicks on SnipRec's recording bar don't, and neither
+  do clicks in the last second (usually the one that stops the recording).
+- **Zoom level** in settings: 1.5×, 2× (the default), 2.5× or 3×.
+
+The copy is made right after the recording is saved, in the background, and the message shows how
+far along it is. On an RTX 3090 a 1080p 60 fps recording takes about a quarter of its length, and
+4K 60 fps about three quarters. Without a graphics card that can do it, it runs on the CPU, more
+slowly. If you start another recording meanwhile, the copy pauses until that recording is saved, so
+the new one stays smooth. A recording without clicks gets no copy.
+
+Copies are marked **Auto zoom** under **Recent recordings**. A recording made with auto zoom on has
+**Make an auto zoom copy** in its menu: change the zoom level in settings, then make another copy.
+
+While recording with auto zoom on, SnipRec reads the pointer position and the mouse buttons, never
+the keyboard. It keeps that data for the last 50 recordings in `%LOCALAPPDATA%\SnipRec\cursor`.
+
+The timing and the feel follow [Cap](https://github.com/CapSoftware/Cap)'s auto zoom. SnipRec's
+version is its own code, rendered with FFmpeg.
 
 ## The file
 
@@ -142,6 +180,7 @@ On the main window, **Ctrl+N** starts a new recording and **Ctrl+O** opens the r
   - log, for troubleshooting: `%LOCALAPPDATA%\SnipRec\sniprec.log`
   - temporary pieces, removed after saving: `%LOCALAPPDATA%\SnipRec\tmp`
   - the running background recording and the last result: `%LOCALAPPDATA%\SnipRec\agent`
+  - pointer data for auto zoom, last 50 recordings: `%LOCALAPPDATA%\SnipRec\cursor`
 
 ## Let Claude record
 
@@ -165,6 +204,8 @@ What happens:
    - `<name>.mp4`: the full take
    - `<name> (tight).mp4`: the same take with the still moments cut out (the waiting while Claude
      thinks), keeping a short moment before and after each change on screen
+   - `<name> (auto zoom).mp4`, when you ask for auto zoom: the full take, zooming in on Claude's
+     clicks
 5. If another window covered the recorded window, Claude tells you when, so you can redo that part.
 
 While Claude records, don't put other windows (also the Claude app) over the recorded area:
@@ -178,11 +219,12 @@ You can drive the same commands yourself:
 $sr = "$env:LOCALAPPDATA\Programs\SnipRec\sniprec-cli.exe"
 & $sr targets                                    # displays and windows (JSON)
 & $sr preview --window "Premiere Pro" --front    # PNG of what would be recorded, with a pixel grid
-& $sr start --window "Premiere Pro" --front --name "Auto zoom demo"
+& $sr start --window "Premiere Pro" --front --name "Premiere demo" --auto-zoom
 & $sr pause
 & $sr resume
 & $sr stop --tighten
-& $sr tighten "C:\Users\me\Videos\SnipRec\Auto zoom demo.mp4"
+& $sr tighten "C:\Users\me\Videos\SnipRec\Premiere demo.mp4"
+& $sr autozoom "C:\Users\me\Videos\SnipRec\Premiere demo.mp4" --zoom 2.5
 ```
 
 Each one prints JSON and returns when it's done. `start` returns once the recording is live,
@@ -194,6 +236,11 @@ Each one prints JSON and returns when it's done. `start` returns once the record
   - `--crop X,Y,W,H`: narrow it down to a part (pixels from the target's top-left corner)
   - `--aspect 9:16`: the largest centered area with that shape
 - **Video:** `--fps`, `--size`, `--quality`, `--system`, `--mic` and `--no-cursor`, the same choices as in the app.
+- **Auto zoom:**
+  - `--auto-zoom`: `stop` also saves the zoomed copy (the JSON's `zoomed`)
+  - `--zoom X`: how far, 1.25 to 4 (default: the app's setting)
+  - `--no-follow`: hold the view still on the click
+  - `autozoom FILE` makes another copy later, of a recording made with `--auto-zoom`
 - **Tighten:**
   - `--hold`: seconds kept after each change (default 0.8)
   - `--lead`: seconds kept before each change (default 0.3)
@@ -207,6 +254,7 @@ Each one prints JSON and returns when it's done. `start` returns once the record
 python -m sniprec info
 python -m sniprec record --monitor 1 --fps 60 --seconds 10 --system --mic
 python -m sniprec record --window "Premiere" --fps 120 --size 1080p --seconds 5
+python -m sniprec record --monitor 1 --seconds 20 --auto-zoom --zoom 2.5
 ```
 
 `record` records for a fixed time and waits. From the installed app, use `sniprec-cli.exe` in
@@ -226,6 +274,8 @@ place of `python -m sniprec`.
 | `sniprec/uikit.py` | the look: light and dark colors, fonts, icons, buttons, menus, switches |
 | `sniprec/agent.py` | background recordings for Claude and scripts: targets, preview, start/pause/resume/stop over a named pipe, the frame around the area, covered-window check |
 | `sniprec/tighten.py` | finds where the picture changes and re-encodes a copy without the still moments |
+| `sniprec/cursor.py` | with auto zoom on: the pointer position and mouse buttons, 125 times a second, on the video's clock |
+| `sniprec/autozoom.py` | plans the zooms from the clicks, moves a spring-damped camera along them, and renders the zoomed copy with FFmpeg (libplacebo on the GPU, or the perspective filter on the CPU) |
 | `sniprec/settings.py` | settings file |
 | `claude-skill/sniprec/SKILL.md` | the Claude skill that `build_exe.py --install` installs |
 

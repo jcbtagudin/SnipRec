@@ -4,7 +4,8 @@ A toolbar (New, what to record, countdown, video options, audio and pointer togg
 recent recordings below it and the start/stop shortcut in the status bar. Flow: New -> the window
 hides -> choose an area, a window or a screen -> countdown -> the recording bar (pause, stop,
 discard) -> the saved video appears at the top of the gallery. Everything SnipRec draws on screen
-while recording is hidden from capture, so it never shows up in the video.
+while recording is hidden from capture, so it never shows up in the video. With Auto zoom on, a
+second copy that zooms in where you clicked is made in the background after saving.
 """
 from __future__ import annotations
 
@@ -22,8 +23,9 @@ from tkinter import filedialog, messagebox
 
 from PIL import ImageTk
 
-from . import APP_NAME, HOMEPAGE, __version__, engine, settings, winapi
+from . import APP_NAME, HOMEPAGE, __version__, autozoom, engine, settings, winapi
 from . import uikit as kit
+from .agent import MUTEX as AGENT_MUTEX
 from .uikit import G, T, icon_image, px  # icon_image: build_exe.py makes the .exe icon from it
 from .ui_gallery import Gallery, Library, fmt_size, fmt_time
 from .ui_overlays import Countdown, Hud, RegionBorder, RegionPicker
@@ -39,7 +41,8 @@ QUALITY = [("High", "High", "Sharpest"), ("Balanced", "Balanced", ""), ("Small",
 SIZES = [("Native", "Native"), ("1440p", "1440p"), ("1080p", "1080p"), ("720p", "720p")]
 TOGGLES = (("system_audio", G["volume"], G["mute"], "system audio"),
            ("mic", G["mic"], G["mic_off"], "microphone"),
-           ("cursor", G["pointer"], G["pointer"], "mouse pointer"))
+           ("cursor", G["pointer"], G["pointer"], "mouse pointer"),
+           ("auto_zoom", G["zoom"], G["zoom"], "auto zoom"))
 
 
 # ------------------------------------------------------------------ one recording
@@ -186,6 +189,58 @@ class Session:
         self.hud.close()
 
 
+# ------------------------------------------------------------------ auto zoom copies
+class ZoomJob(threading.Thread):
+    """Makes one auto zoom copy in the background (one at a time) and reports on the app's queue."""
+    lock = threading.Lock()
+
+    def __init__(self, app, video: str, cursor_file: str):
+        super().__init__(daemon=True, name="autozoom")
+        cfg = app.cfg
+        self.post, self.video, self.cursor_file = app.q.put, video, cursor_file
+        self.recording_active = app.recording_active
+        self.ffmpeg, self.ffprobe = app.ffmpeg, app.ffprobe
+        self.amount = float(cfg.get("zoom_amount") or 2.0)
+        self.follow = bool(cfg.get("zoom_follow", True))
+        encs = app.encoders or ["libx264"]
+        want = cfg.get("encoder", "auto")
+        self.encoder = want if want in encs else encs[0]
+        self.quality = cfg.get("quality", "High")
+        self.cancel = threading.Event()
+        self.frac: float | None = None
+        self.held = False  # paused while a recording runs
+        self.kind, self.title, self.text, self.actions = "info", "Auto zoom", os.path.basename(video), ()
+
+    def status(self) -> str:
+        pct = "" if self.frac is None else f" {int(self.frac * 100)}%"
+        return f"Making the auto zoom copy…{pct}" + (" (paused while you record)" if self.held else "")
+
+    def _hold(self) -> bool:
+        """Asked by the render about 4 times a second: it pauses while a recording runs."""
+        held = self.recording_active()
+        if held != self.held:
+            self.held = held
+            self.post(("zoom", self, "progress", None))  # shows the new status
+        return held
+
+    def run(self):
+        with ZoomJob.lock:
+            if self.cancel.is_set():
+                self.post(("zoom", self, "cancelled"))
+                return
+            try:
+                res = autozoom.render(self.video, self.cursor_file, self.ffmpeg, self.ffprobe, amount=self.amount,
+                                      follow=self.follow, encoder=self.encoder, quality=self.quality,
+                                      progress=lambda f: self.post(("zoom", self, "progress", f)), cancel=self.cancel,
+                                      hold=self._hold)
+                self.post(("zoom", self, "done", res))
+            except autozoom.Cancelled:
+                self.post(("zoom", self, "cancelled"))
+            except Exception as e:
+                engine.log("auto zoom failed:\n" + traceback.format_exc())
+                self.post(("zoom", self, "failed", str(e)))
+
+
 # ------------------------------------------------------------------ main window
 class App:
     def __init__(self):
@@ -211,6 +266,8 @@ class App:
         self.hotkey: winapi.GlobalHotkey | None = None
         self.hotkey_paused = False  # while a new shortcut is being typed in Settings
         self.new_paths: set = set()  # saved since SnipRec started: marked New in the gallery
+        self.zoom_jobs: list[ZoomJob] = []
+        self.banner_job: ZoomJob | None = None  # the auto zoom copy whose progress the banner shows
         self.lib_items, self.lib_total, self.lib_loaded, self._lib_sig = [], 0, False, None
         self._last_scan = 0.0
         self.page = "home"
@@ -411,7 +468,7 @@ class App:
         self.refresh_status()
         self._refresh_count()
         if self.banner_args:
-            self.show_banner(*self.banner_args)
+            self.show_banner(*self.banner_args, job=self.banner_job)
         return home
 
     def refresh_toolbar(self):
@@ -426,6 +483,9 @@ class App:
                 on = bool(cfg.get(key))
                 if key == "cursor":
                     tip = "The mouse pointer is recorded" if on else "The mouse pointer is hidden in recordings"
+                elif key == "auto_zoom":
+                    tip = ("Auto zoom is on: you also get a copy that zooms in where you click" if on
+                           else "Auto zoom is off")
                 else:
                     tip = f"Recording {name}" if on else f"Not recording {name}"
                 self.toggle_btns[key].restyle(icon=on_icon if on else off_icon, kind="on" if on else "subtle",
@@ -530,8 +590,10 @@ class App:
             pass
 
     # -- banner
-    def show_banner(self, kind, title, text="", actions=(), timeout=None):
+    def show_banner(self, kind, title, text="", actions=(), timeout=None, job=None):
+        """job: the auto zoom copy whose progress this message goes on to show (None for any other)."""
         self.banner_args = (kind, title, text, tuple(actions), timeout)
+        self.banner_job = job
         try:
             self.banner.show(kind, title, text, actions, timeout)
             self.banner.pack(fill="x", pady=(0, px(14)), before=self.head)
@@ -540,6 +602,7 @@ class App:
 
     def hide_banner(self):
         self.banner_args = None
+        self.banner_job = None
         try:
             self.banner.pack_forget()
         except tk.TclError:
@@ -669,6 +732,8 @@ class App:
             self.ffmpeg_version = msg[1]
             if self.settings_page is not None:
                 self.settings_page.refresh_ffmpeg()
+        elif kind == "zoom":
+            self._zoom_event(*msg[1:])
         elif kind == "ffmpeg_check":
             self._ff_checking = False
             if msg[1] and not self.ffmpeg:
@@ -794,7 +859,7 @@ class App:
             cursor=bool(self.cfg["cursor"]), system_audio=bool(self.cfg["system_audio"]), mic=bool(self.cfg["mic"]),
             mic_device=self.cfg.get("mic_device") or None, out_dir=self.cfg["folder"],
             audio_offset_ms=int(self.cfg.get("audio_offset_ms", 0)),
-            separate_tracks=bool(self.cfg.get("separate_tracks")))
+            separate_tracks=bool(self.cfg.get("separate_tracks")), track_cursor=bool(self.cfg.get("auto_zoom")))
         engine.log(f"new recording: rect={rect} monitor={mon.label()} fps={fps} size={cfg.size} "
                    f"quality={cfg.quality} encoder={encoder} system={cfg.system_audio} mic={cfg.mic}")
         try:
@@ -848,8 +913,69 @@ class App:
         actions = [("Play", lambda: self.play(path)), ("Show in folder", lambda: self.reveal(path))]
         if not copied:
             actions.append(("Copy", lambda: self.copy(path)))
-        self.show_banner("warning" if warnings else "success", "Recording saved", text, actions,
-                         timeout=None if warnings else 25)
+        kind = "warning" if warnings else "success"
+        if info.get("cursor_file"):
+            job = self.start_zoom(path, info["cursor_file"])
+            job.kind, job.title, job.text, job.actions = kind, "Recording saved", text, tuple(actions)
+            self.show_banner(kind, "Recording saved", f"{text}\n{job.status()}", actions, job=job)
+        else:
+            self.show_banner(kind, "Recording saved", text, actions, timeout=None if warnings else 25)
+
+    # -- auto zoom copies
+    def start_zoom(self, video, cursor_file) -> ZoomJob:
+        job = ZoomJob(self, video, cursor_file)
+        self.zoom_jobs.append(job)
+        job.start()
+        return job
+
+    def make_zoom_copy(self, path):
+        """Gallery: (another) auto zoom copy of a recording made with Auto zoom on, with today's settings."""
+        cursor_file = autozoom.cursor_file_for(path)
+        if not cursor_file or not os.path.exists(path):
+            self.show_banner("warning", "Can't make an auto zoom copy", "Its pointer data is gone.", timeout=8)
+            return
+        job = self.start_zoom(path, cursor_file)
+        self.show_banner("info", job.title, f"{job.text}\n{job.status()}", job=job)
+
+    def recording_active(self) -> bool:
+        """Is a recording starting, running or saving, here or in the background (for Claude)?
+        Auto zoom copies pause meanwhile. Called from their threads."""
+        s = self.session
+        return bool(s is not None and not s.finished) or winapi.mutex_exists(AGENT_MUTEX)
+
+    def can_zoom(self, path) -> bool:
+        return not autozoom.is_copy(path) and bool(autozoom.cursor_file_for(path))
+
+    def _zoom_event(self, job, what, arg=None):
+        mine = self.banner_job is job and self.banner_args is not None
+        if what == "progress":
+            if arg is not None:  # None: only paused or going on again
+                job.frac = arg
+            if mine:
+                text = f"{job.text}\n{job.status()}"
+                self.banner_args = (job.kind, job.title, text) + tuple(self.banner_args[3:])
+                self.banner.set_text(text)
+            return
+        if job in self.zoom_jobs:
+            self.zoom_jobs.remove(job)
+        if self.banner_job is job:
+            self.banner_job = None
+        if what == "done" and arg.get("path"):
+            out = arg["path"]
+            self.new_paths.add(self._norm(out))
+            self.scan()
+            bits = [os.path.basename(out), fmt_time(arg.get("duration") or 0), fmt_size(arg.get("size_bytes") or 0)]
+            self.show_banner("success", "Auto zoom copy saved", "  ·  ".join(bits),
+                             [("Play", lambda: self.play(out)), ("Show in folder", lambda: self.reveal(out)),
+                              ("Copy", lambda: self.copy(out))], timeout=25)
+        elif what == "done":
+            if mine:
+                self.show_banner("info", job.title, f"{job.text}\nNo clicks to zoom in on, so there's no auto zoom copy.",
+                                 job.actions, timeout=15)
+        elif what == "failed":
+            first = next((ln.strip() for ln in str(arg).splitlines() if ln.strip()), "Unknown error")
+            self.show_banner("warning", job.title, f"{job.text}\nThe auto zoom copy couldn't be made: {first[:200]}",
+                             tuple(job.actions) + (("Open log", self.open_log),))
 
     def on_session_end(self, title, text=""):
         self.session = None
@@ -964,6 +1090,16 @@ class App:
             pass
 
     def quit(self):
+        busy = [j for j in self.zoom_jobs if j.is_alive()]
+        if busy:
+            if not messagebox.askyesno(APP_NAME, "SnipRec is still making an auto zoom copy. Quit anyway?\n\n"
+                                       "The original recording is saved; only the zoomed copy won't be finished.",
+                                       icon="warning", parent=self.root):
+                return
+            for j in busy:
+                j.cancel.set()
+            for j in busy:
+                j.join(5)  # FFmpeg is stopped and the unfinished file removed
         self._save_geometry()
         self._stop_hotkey()
         winapi.high_res_timer(False)

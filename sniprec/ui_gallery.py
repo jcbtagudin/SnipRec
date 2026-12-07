@@ -18,7 +18,7 @@ from tkinter import ttk
 
 from PIL import Image, ImageOps
 
-from . import engine
+from . import autozoom, engine
 from . import uikit as kit
 from .uikit import G, T, px
 
@@ -291,6 +291,15 @@ class Gallery(tk.Frame):
             bx, by = x + w - px(7) - bw, y + th - px(7) - bh
             c.create_image(bx, by, image=kit.shape(bw, bh, px(5), fill="#000000", alpha=0.62), anchor="nw", tags=tag)
             c.create_text(bx + bw / 2, by + bh / 2, text=txt, font=F.caption_strong, fill="#ffffff", tags=tag)
+        if autozoom.is_copy(it["path"]):
+            label = "Auto zoom"
+            iw = F.icon_xs.measure(G["zoom"])
+            bw, bh = iw + px(5) + F.caption_strong.measure(label) + px(14), px(20)
+            bx, by = x + px(7), y + th - px(7) - bh
+            c.create_image(bx, by, image=kit.shape(bw, bh, px(5), fill="#000000", alpha=0.62), anchor="nw", tags=tag)
+            c.create_text(bx + px(7), by + bh / 2, text=G["zoom"], font=F.icon_xs, fill="#ffffff", anchor="w", tags=tag)
+            c.create_text(bx + px(7) + iw + px(5), by + bh / 2, text=label, font=F.caption_strong, fill="#ffffff",
+                          anchor="w", tags=tag)
         if self.app.is_new(it["path"]):
             c.create_image(x, y, image=kit.shape(w, th, r, stroke=P["accent"], sw=2 * kit.S), anchor="nw", tags=tag)
             bw, bh = F.caption_strong.measure("New") + px(14), px(20)
@@ -375,14 +384,17 @@ class Gallery(tk.Frame):
 
     def menu(self, path, at):
         app = self.app
-        kit.PopupMenu(self.canvas, [
+        items = [
             dict(label="Play", icon=G["play"], command=lambda: app.play(path)),
             dict(label="Show in folder", icon=G["folder_open"], command=lambda: app.reveal(path)),
             dict(label="Copy", icon=G["copy"], desc="Paste it into Premiere, a folder or a chat",
                  command=lambda: app.copy(path)),
-            {"sep": True},
-            dict(label="Move to Recycle Bin", icon=G["delete"], command=lambda: app.delete(path)),
-        ], at=at, min_width=230)
+        ]
+        if app.can_zoom(path):  # recorded with Auto zoom on: another copy, e.g. after changing the zoom level
+            items.append(dict(label="Make an auto zoom copy", icon=G["zoom"], desc="With the zoom settings you have now",
+                              command=lambda: app.make_zoom_copy(path)))
+        items += [{"sep": True}, dict(label="Move to Recycle Bin", icon=G["delete"], command=lambda: app.delete(path))]
+        kit.PopupMenu(self.canvas, items, at=at, min_width=230)
 
 
 def relative_day(ts: float) -> str:

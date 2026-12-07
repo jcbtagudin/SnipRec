@@ -21,6 +21,9 @@ DEFAULTS = {
     "copy_after": False,
     "separate_tracks": False,
     "audio_offset_ms": 0,
+    "auto_zoom": False,  # also save a copy that zooms in where you click (see autozoom.py)
+    "zoom_amount": 2.0,
+    "zoom_follow": True,  # while zoomed in, move with the pointer
     "max_pixel_rate_mpx": 500,  # above this (width x height x fps, in millions) the size steps down
     "ffmpeg_path": "",
     "encoders_cache": {},

@@ -8,6 +8,7 @@ Scripts and AI agents such as Claude use sniprec-cli.exe (or `python -m sniprec 
     pause | resume | status | discard
     stop [--tighten]              save it; --tighten also saves a copy without the still moments
     tighten FILE                  that copy, for any recording
+    autozoom FILE                 a copy that zooms in where you clicked (recordings made with --auto-zoom)
     info                          FFmpeg, encoders, displays, audio devices
     record [target] --seconds N   record for a fixed time and wait for it
 
@@ -39,6 +40,7 @@ def _parser():
     s = sub.add_parser("start", help="start recording in the background; returns once it is live")
     agent.add_target_args(s)
     agent.add_video_args(s)
+    agent.add_zoom_args(s)
     g = s.add_argument_group("file and safety")
     g.add_argument("--name", help='file name without .mp4 (default: "Claude Recording <date> <time>")')
     g.add_argument("--out-dir", help="folder for the video (default: SnipRec's folder, Videos\\SnipRec)")
@@ -59,11 +61,17 @@ def _parser():
     t.add_argument("--out", help='output file (default: "<name> (tight).mp4" next to it)')
     agent.add_tighten_args(t)
 
+    z = sub.add_parser("autozoom", help="save a copy that zooms in where you clicked and follows the pointer")
+    z.add_argument("file")
+    z.add_argument("--out", help='output file (default: "<name> (auto zoom).mp4" next to it)')
+    agent.add_zoom_args(z, flag=False)
+
     sub.add_parser("info", help="FFmpeg, encoders, displays and audio devices")
 
     r = sub.add_parser("record", help="record for a fixed time and wait for it")
     agent.add_target_args(r)
     agent.add_video_args(r)
+    agent.add_zoom_args(r)
     r.add_argument("--seconds", type=float, default=5)
     r.add_argument("--pause", type=float, nargs=2, metavar=("AT", "FOR"), help="pause at AT s for FOR s")
     r.add_argument("--audio-offset-ms", type=int, default=None)
@@ -110,6 +118,12 @@ def main():
         if not os.path.isfile(a.file):
             return agent.emit({"ok": False, "error": f"No such file: {a.file}"})
         return agent.emit(agent.run_tighten(os.path.abspath(a.file), a))
+    if a.cmd == "autozoom":
+        if not os.path.isfile(a.file):
+            return agent.emit({"ok": False, "error": f"No such file: {a.file}"})
+        from . import settings
+        amount, follow = agent.zoom_options(a, settings.load())
+        return agent.emit(agent.run_autozoom(os.path.abspath(a.file), None, amount, follow, a.out))
     if a.cmd == "info":
         return _info()
     return _record(a)
@@ -154,7 +168,8 @@ def _record(args):
         mic_device=cfg_store.get("mic_device") or None,
         out_dir=args.out_dir or cfg_store["folder"], name=args.name,
         separate_tracks=args.separate_tracks or bool(cfg_store.get("separate_tracks")),
-        audio_offset_ms=cfg_store.get("audio_offset_ms", 0) if args.audio_offset_ms is None else args.audio_offset_ms)
+        audio_offset_ms=cfg_store.get("audio_offset_ms", 0) if args.audio_offset_ms is None else args.audio_offset_ms,
+        track_cursor=args.auto_zoom)
     print(f"recording {rect} on {mon.label()} at {args.fps} fps with {encoder} ...", flush=True)
     winapi.high_res_timer(True)
     r = engine.Recorder(cfg, ffmpeg, ffprobe)
@@ -192,6 +207,10 @@ def _record(args):
         ev = r.events.get(timeout=120)
         if ev[0] == "saved":
             print(json.dumps(ev[1], indent=2))
+            if args.auto_zoom:
+                amount, follow = agent.zoom_options(args, cfg_store)
+                print(f"auto zoom ({amount:g}x{', follows the pointer' if follow else ''}) ...", flush=True)
+                print(json.dumps(agent.run_autozoom(ev[1]["path"], ev[1].get("cursor_file"), amount, follow), indent=2))
             return 0
         if ev[0] in ("error", "crashed"):
             print("error:", ev[1], file=sys.stderr)
