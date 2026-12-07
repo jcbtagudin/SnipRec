@@ -51,7 +51,7 @@ G = dict(add="", more="", settings="", video="", mic="", mic_off=
          info="", warn="", error="", done="", keyboard="", link="",
          download="", refresh="", help="", area="", window="", screen="",
          theme="", gauge="", grip="", log="", history="", speaker="",
-         film="", back="", edit="", minus="")
+         film="", back="", edit="", minus="", zoom="")
 
 
 def windows_theme() -> str:
@@ -927,6 +927,14 @@ class Banner(tk.Frame):
         if timeout:
             self.job = self.after(int(timeout * 1000), self.hide)
         self._redraw()
+
+    def set_text(self, text):
+        """Change the message without rebuilding the bar (progress updates)."""
+        if self.msg is not None:
+            try:
+                self.msg.configure(text=text)
+            except tk.TclError:
+                pass
 
     def hide(self):
         if self.job:

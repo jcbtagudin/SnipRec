@@ -29,6 +29,7 @@ import time
 from dataclasses import dataclass, field
 
 from . import winapi
+from .cursor import CursorTracker
 from .wasapi import AudioCapture
 
 CREATE_NO_WINDOW = 0x08000000
@@ -54,6 +55,13 @@ def warmup_frames(cfg: "RecordingConfig") -> int:
 
 def log_dir() -> str:
     d = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SnipRec")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def cursor_dir() -> str:
+    """Pointer data of recent recordings made with auto zoom (only the newest are kept)."""
+    d = os.path.join(log_dir(), "cursor")
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -184,6 +192,7 @@ SIZE_ORDER = ["Native", "1440p", "1080p", "720p"]
 # whole 4K display: 4K60 (498 M/s) is smooth, 1440p120 (442 M) nearly so, but 1440p144 (531 M) collapses
 # to ~40 distinct frames/s and 4K120 to ~26. Past the limit the video stutters instead of degrading gently.
 MAX_PIXEL_RATE_MPX = 500
+KEEP_CURSOR_FILES = 50
 
 
 def fit_size(w: int, h: int, fps: int, size: str, max_mpx: float = MAX_PIXEL_RATE_MPX) -> tuple[str, str | None]:
@@ -238,6 +247,7 @@ class RecordingConfig:
     separate_tracks: bool = False  # with mic + system: also keep each as its own track (for editing)
     name: str = ""  # file name without .mp4; default: "<name_prefix> <date> <time>"
     name_prefix: str = "Screen Recording"
+    track_cursor: bool = False  # note where the pointer goes and clicks (auto zoom works from that)
 
 
 @dataclass
@@ -338,6 +348,7 @@ class Recorder:
         self.state = "idle"  # idle -> arming -> live <-> paused -> saving -> done
         self._cmds: queue.Queue = queue.Queue()
         self._heartbeat: winapi.CaptureHeartbeat | None = None
+        self.cursor: CursorTracker | None = None
         self._worker = threading.Thread(target=self._work, daemon=True, name="recorder")
         self._worker.start()
         self.started_wall = time.time()
@@ -387,6 +398,9 @@ class Recorder:
                     self._arm_audio()
                 elif cmd == "start" and self.state in ("idle", "arming", "paused"):
                     self._arm_audio()
+                    if self.cfg.track_cursor and self.cursor is None:
+                        self.cursor = CursorTracker()
+                        self.cursor.start()
                     self._start_segment()
                 elif cmd == "pause" and self.state == "live":
                     self._end_segment()
@@ -397,6 +411,7 @@ class Recorder:
                     self.events.put(("saving",))
                     self._end_segment()
                     self._stop_audio()
+                    self._stop_cursor()
                     info = self._finalize()
                     self.state = "done"
                     self.events.put(("saved", info))
@@ -405,6 +420,7 @@ class Recorder:
                     self.state = "done"
                     self._end_segment(force=True)
                     self._stop_audio()
+                    self._stop_cursor()
                     shutil.rmtree(self.tmp, ignore_errors=True)
                     self.events.put(("discarded",))
                     return
@@ -413,6 +429,7 @@ class Recorder:
                 self.state = "done"
                 self._kill_all()
                 self._stop_audio()
+                self._stop_cursor()
                 # Keep the pieces if any hold video (the only copy if saving failed); else tidy up.
                 if not any(os.path.exists(s.path) and os.path.getsize(s.path) > 0 for s in self.segments):
                     shutil.rmtree(self.tmp, ignore_errors=True)
@@ -557,6 +574,26 @@ class Recorder:
         for a in self.audio:
             a.stop()
 
+    def _stop_cursor(self):
+        if self.cursor is not None:
+            self.cursor.stop()
+
+    def _save_cursor(self, out: str, segs: list[Segment]) -> str | None:
+        """Write where the pointer went and clicked, on the video's own timeline (see cursor.py)."""
+        try:
+            data = self.cursor.timeline([(s.go_us, s.duration) for s in segs], self.cfg.rect)
+            d = cursor_dir()
+            path = os.path.join(d, os.path.splitext(os.path.basename(out))[0] + ".json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, separators=(",", ":"))
+            for old in sorted(glob.glob(os.path.join(d, "*.json")), key=os.path.getmtime)[:-KEEP_CURSOR_FILES]:
+                os.remove(old)
+            log(f"cursor: {len(data['moves'])} moves, {sum(1 for c in data['clicks'] if c[2])} presses -> {path}")
+            return path
+        except Exception as e:  # the video itself is fine without it
+            log(f"cursor data not saved: {e!r}")
+            return None
+
     # -------------------------------------------------- saving
     def _assemble_audio(self, a: AudioCapture, segs: list[Segment]) -> str | None:
         """Cut this track to the exact wall-clock span of every video segment and join the pieces."""
@@ -661,6 +698,8 @@ class Recorder:
             "segments": len(segs), "audio": [a.label for a in tracks],
             "audio_streams": sum(1 for st in meta.get("streams", []) if st.get("codec_type") == "audio"),
         }
+        if self.cursor is not None:
+            info["cursor_file"] = self._save_cursor(out, segs)
         log(f"saved {out} {info}")
         if not os.environ.get("SNIPREC_KEEP_TMP"):
             shutil.rmtree(self.tmp, ignore_errors=True)

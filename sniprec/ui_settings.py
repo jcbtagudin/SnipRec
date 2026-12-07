@@ -17,6 +17,7 @@ ENCODER_NAMES = {"auto": "Automatic", "h264_nvenc": "NVIDIA (NVENC)", "h264_amf"
 QUALITY_OPTS = [("High", "High"), ("Balanced", "Balanced"), ("Small", "Small")]
 SIZE_OPTS = [("Native", "Native"), ("1440p", "1440p"), ("1080p", "1080p"), ("720p", "720p")]
 THEME_OPTS = [("system", "System"), ("light", "Light"), ("dark", "Dark")]
+ZOOM_OPTS = [(1.5, "1.5×"), (2.0, "2×"), (2.5, "2.5×"), (3.0, "3×")]
 
 
 def short_path(path: str) -> str:
@@ -331,6 +332,20 @@ class SettingsPage(tk.Frame):
                      "otherwise.")
         dropdown(r.right, self._encoder_options, cfg.get("encoder", "auto"),
                  lambda v: app.set_option("encoder", v)).pack(side="right")
+
+        # -- auto zoom
+        self.section("zoom", "Auto zoom")
+        r = self.row(G["zoom"], "Auto zoom copy", "Also saves a copy that zooms in where you click and follows "
+                     "your pointer. The original recording is kept as it is.")
+        kit.Switch(r.right, cfg.get("auto_zoom"), lambda v: app.set_option("auto_zoom", v),
+                   state_text=True).pack(side="right")
+        r = self.row(G["area"], "Zoom level", "How far the copy zooms in. 2× suits most screens.")
+        amount = min(ZOOM_OPTS, key=lambda o: abs(o[0] - float(cfg.get("zoom_amount") or 2.0)))[0]
+        kit.Segmented(r.right, ZOOM_OPTS, amount, lambda v: app.set_option("zoom_amount", v)).pack(side="right")
+        r = self.row(G["pointer"], "Follow the pointer", "While zoomed in, the view glides along when your pointer "
+                     "moves away. Off: it stays where you clicked.")
+        kit.Switch(r.right, cfg.get("zoom_follow", True), lambda v: app.set_option("zoom_follow", v),
+                   state_text=True).pack(side="right")
 
         # -- audio
         self.section("audio", "Audio")
