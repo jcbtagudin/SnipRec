@@ -10,13 +10,13 @@ However you start it, SnipRec needs **FFmpeg 8 or newer** (see below).
 
 **Option A: download the app (no Python needed)**
 
-Download `SnipRec-1.0.0-windows-x64.zip` from the
+Download `SnipRec-1.2.0-windows-x64.zip` from the
 [latest release](https://github.com/jcbtagudin/SnipRec/releases/latest) and unzip it into
 `%LOCALAPPDATA%\Programs`, so the app ends up in `%LOCALAPPDATA%\Programs\SnipRec` (where Claude
 looks for it). To update, close SnipRec and run the same command with the new zip:
 
 ```powershell
-Expand-Archive "$HOME\Downloads\SnipRec-1.0.0-windows-x64.zip" "$env:LOCALAPPDATA\Programs" -Force
+Expand-Archive "$HOME\Downloads\SnipRec-1.2.0-windows-x64.zip" "$env:LOCALAPPDATA\Programs" -Force
 ```
 
 Then run `SnipRec.exe` in that folder. The app isn't code-signed, so Windows may say "Windows
